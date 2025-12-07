@@ -1,14 +1,20 @@
 import cv2
 import numpy as np
-from cvzone.FaceMeshModule import FaceMeshDetector
+from ultralytics import YOLO  # type:ignore
+
+model = YOLO("yolov8n.pt")
 
 # --- Initialization ---
 cap = cv2.VideoCapture(0)
-detector = FaceMeshDetector(maxFaces=1)
 
 # Window & UI settings
 DISPLAY_SIZE = (500, 500)
 TEXT_POS = (150, 250)
+
+# Detection control
+frame_counter = 0
+last_people_count = 0
+last_boxes = []  # store boxes from last detection
 
 
 # --- Main Loop ---
@@ -20,17 +26,40 @@ while True:
     # Read camera frame
     ret, camera_frame = cap.read()
     if not ret:
-        print("Error: Failed to read camera.")
         break
 
     # Flip for natural movement
     camera_frame = cv2.flip(camera_frame, flipCode=1)
 
-    # Detect face mesh
-    frame, faces = detector.findFaceMesh(camera_frame, draw=True)
+    # Increment counter
+    frame_counter += 1
 
-    # --- Face Count Display ---
-    people_count = len(faces) if faces else 0
+    # --- Run YOLO only every 3 frames ---
+    if frame_counter % 3 == 0:
+        results = model(camera_frame)
+        people_count = 0
+        current_boxes = []
+
+        for r in results[0].boxes:
+            cls = int(r.cls[0])
+            if cls == 0:  # class 0 = person
+                people_count += 1
+                x1, y1, x2, y2 = r.xyxy[0].int().tolist()
+                current_boxes.append((x1, y1, x2, y2))
+
+        # Save results
+        last_people_count = people_count
+        last_boxes = current_boxes
+
+    else:
+        # --- Use last detection results ---
+        people_count = last_people_count
+
+        for (x1, y1, x2, y2) in last_boxes:
+            cv2.rectangle(camera_frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+
+
+    # --- Draw person count text ---
     color = (20, 255, 20) if people_count > 0 else (255, 20, 20)
 
     cv2.putText(display_frame,
@@ -59,7 +88,7 @@ while True:
                 1)
 
     # --- Show Windows ---
-    cv2.imshow("Camera Feed", frame)
+    cv2.imshow("Camera Feed", camera_frame)
     cv2.imshow("Counter Display", display_frame)
 
     # Exit key
